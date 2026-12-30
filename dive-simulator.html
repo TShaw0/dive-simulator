@@ -1,0 +1,148 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dive simulator</title>
+<meta name="claude:search" content="Scuba dive simulator: drag a diver or use arrow keys and watch tank pressure, nitrogen loading (Bühlmann ZHL-16C, ZHL-16B or Workman), decompression limits, oxygen toxicity and buoyancy. Tank, gas mix and exposure suit are adjustable.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e8eef0;--card:#fff;--ink:#0d2430;--mut:#566d78;--line:#c5d3d9;--bad:#c22f2f;--ok:#087f7a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#08151c;--card:#10242e;--ink:#e2eef2;--mut:#93abb6;--line:#264350;--bad:#ff7568;--ok:#45cfc4}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#08151c;--card:#10242e;--ink:#e2eef2;--mut:#93abb6;--line:#264350;--bad:#ff7568;--ok:#45cfc4}
+*{box-sizing:border-box}body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font:15px Barlow,system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(220px,1fr) 2fr;gap:12px;max-width:1100px;margin:auto}@media(max-width:700px){main{grid-template-columns:1fr}}
+#sea{position:relative;height:620px;border-radius:12px;overflow:hidden;background:linear-gradient(#6fd0dd,#14729a 30%,#06334f 65%,#02101d);touch-action:none;cursor:ns-resize;color:#fff}
+#diver,#tgt,#ceil,.tick{position:absolute;left:0;right:0;pointer-events:none}.tick{border-top:1px solid #fff4;font-size:12px;padding-left:6px}
+#diver{height:40px;margin-top:-20px;text-align:center}#tgt{border-top:2px dashed #ffd22e}#ceil{top:0;background:#e0393955;border-bottom:2px solid #ff6b5e}
+section{background:var(--card);border-radius:10px;padding:12px;margin-bottom:10px}h2{font-size:16px;margin:0 0 8px}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.g span,label{display:block;color:var(--mut);font-size:13px}.g b{font-size:23px;font-variant-numeric:tabular-nums}
+input,select,button{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px}
+#bars{display:flex;gap:3px;height:90px;align-items:flex-end;border-bottom:1px solid var(--line);position:relative}#bars i{flex:1;background:var(--ok)}
+#warn{color:var(--bad);font-weight:600;min-height:1.3em}p{margin:6px 0;color:var(--mut);font-size:13px}
+</style></head><body><main>
+<div id="sea" tabindex="0" role="slider" aria-label="Target depth in metres" aria-valuemin="0" aria-valuemax="80">
+<div id="ceil"></div><div id="tgt"></div>
+<div id="diver"><svg width="90" height="40" viewBox="0 0 90 40"><rect x="28" y="6" width="30" height="9" rx="4" fill="#ffd22e"/><path d="M22 20h40M24 21L6 27M26 19L8 15" stroke="#111" stroke-width="8" stroke-linecap="round"/><circle cx="69" cy="19" r="8" fill="#111"/><rect x="71" y="15" width="8" height="7" fill="#9fe8ff"/></svg></div></div>
+<div>
+<section><div id="warn" role="status"></div><div class="g" id="main"></div>
+<div class="g" style="margin-top:8px"><label>Time speed<select id="speed"><option value="1">Real time</option><option value="10" selected>10×</option><option value="60">60×</option></select></label>
+<label>Swim rate, m/min<input id="rate" type="number" value="9" min="1" max="60"></label><button id="pause">Pause</button><button id="reset">Restart dive</button></div>
+<p>Drag in the water, or click it and use ↑ ↓ (Shift for 5 m). Space pauses.</p></section>
+<section><h2>Nitrogen in tissue compartments</h2><label>Model shown<select id="model"><option value="0">Bühlmann ZHL-16C</option><option value="1">Bühlmann ZHL-16B</option><option value="2">Workman 1965 (US Navy research)</option></select></label><div id="bars"></div><p>Fast (left) to slow (right). A full-height bar is at its surfacing limit; red is over it.</p><div class="g" id="n2"></div></section>
+<section id="o2box"><h2>Oxygen exposure</h2><div class="g" id="o2"></div></section>
+<section><h2>Gas used and buoyancy</h2><div class="g" id="buoy"></div></section>
+<section><h2>Dive record and risk</h2><div class="g" id="risk"></div><p>Rough estimate of decompression sickness (DCS), not a validated probability. It could easily be several times higher or lower.</p><p id="l1"></p><svg id="g1" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><p id="l2"></p><svg id="g2" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><div class="g"><button id="save">Save dive</button><select id="saved" aria-label="Saved dives"></select><button id="load">Replay code below</button></div><label>Dive code (copy to keep, or paste one here)<input id="code"></label><p id="msg" role="status"></p></section>
+<section><h2>Gear and gas</h2><div class="g">
+<label>Tank preset<select id="preset"></select></label>
+<label>Material<select id="mat"><option value="2.7">Aluminum</option><option value="7.85">Steel</option><option value="1.6">Carbon composite</option></select></label>
+<label>Water volume, L<input id="vol" type="number" step="0.1" min="1"></label><label>Fill pressure, bar<input id="fill" type="number" min="1"></label><label>Empty mass, kg<input id="mass" type="number" step="0.1" min="1"></label>
+<label>Oxygen, %<input id="fo2" type="number" value="21" min="0" max="100"></label><label>Nitrogen, %<input id="fn2" type="number" value="79" min="0" max="100"></label>
+<label>Breathing rate at surface, L/min<input id="sac" type="number" value="18" min="5"></label>
+<label>Wetsuit<select id="suit"><option value="0">None</option><option value="3">3 mm</option><option value="6" selected>5 mm</option><option value="9">7 mm</option></select></label>
+<label>Lead weight, kg<input id="lead" type="number" value="6" min="0"></label>
+<label>Water<select id="water"><option value="1.025">Salt</option><option value="1">Fresh</option></select></label>
+<label>Conservatism (gradient factor, %)<input id="gf" type="number" value="85" min="30" max="100"></label></div>
+<label style="margin-top:8px"><input id="breathOnly" type="checkbox" style="width:auto"> Count breathing only (ignore gas used to inflate the BCD)</label><p>Oxygen and nitrogen are set separately and need not total 100%. For a worst case, raise both. Changing the tank refills it.</p>
+<p>Educational model only. Do not use it to plan a real dive.</p></section></div></main>
+<script>
+const $=id=>document.getElementById(id),num=id=>Math.max(0,+$(id).value||0),MAX=80,P0=1.013,WV=.0627;
+/* ---- backend: dive model and tracker ---- */
+const HT=[5,8,12.5,18.5,27,38.3,54.3,77,109,146,187,239,305,390,498,635],
+A=[1.1696,1,.8618,.7562,.62,.5043,.441,.4,.375,.35,.3295,.3065,.2835,.261,.248,.2327],
+B=[.5578,.6514,.7222,.7825,.8126,.8434,.8693,.891,.9092,.9222,.9319,.9403,.9477,.9544,.9602,.9653];
+const CNS=[[.5,1e9],[.6,720],[.7,570],[.8,450],[.9,360],[1,300],[1.1,240],[1.2,210],[1.3,180],[1.4,150],[1.5,120],[1.6,45],[1.8,10],[2,5]];
+const bpm=()=>num('water')*.0980665,amb=d=>P0+d*bpm();
+function cnsLimit(p){if(p<=.5)return Infinity;for(let i=1;i<CNS.length;i++){const[a,x]=CNS[i-1],[b,y]=CNS[i];if(p<=b)return i==1?720:x+(y-x)*(p-a)/(b-a)}return 5}
+const W=[[5,104,1.8],[10,88,1.6],[20,72,1.5],[40,56,1.4],[80,54,1.3],[120,52,1.2],[160,51,1.15],[200,51,1.1],[240,50,1.1]];
+const MODELS=[{name:'ZHL-16C',ht:HT,a:A,b:B},
+{name:'ZHL-16B',ht:HT,a:[1.1696,1,.8618,.7562,.6667,.56,.4947,.45,.4187,.3798,.3497,.3223,.285,.2737,.2523,.2327],b:B},
+{name:'Workman',ht:W.map(r=>r[0]),a:W.map(r=>r[1]*.030704-r[2]*P0),b:W.map(r=>1/r[2])}];
+let s;
+function reset(){s={d:0,target:0,t:0,max:0,vs:0,tis:MODELS.map(x=>x.ht.map(()=>(P0-WV)*.79)),gas:num('vol')*num('fill'),used:0,o2:0,kg:0,bcd:0,cns:0,otu:0,rec:[],ev:[],log:[],acc:0,peak:0,fast:0,last:''}}
+const KEYS=['vol','fill','mass','mat','fo2','fn2','sac','suit','lead','water','gf'];
+const setup=()=>[...KEYS.map(k=>+$(k).value),+$('breathOnly').checked].join();
+const gfAt=P=>Math.max(0,...s.tis[0].map((p,i)=>(p-P)/(P/B[i]+A[i]-P)))*100;
+function sample(g){const c=setup();if(c!==s.last){s.ev.push([s.rec.length,c]);s.last=c}
+ s.rec.push(Math.round(s.d*2));s.log.push([s.d,Math.max(0,analyse(0).ceil),s.gas/(num('vol')||1),g])}
+function suitLift(d){return num('suit')*P0/amb(d)}
+function density(){const o=num('fo2'),n=num('fn2');return o+n?(o*1.354+n*1.185)/(o+n)/1000:.0012}
+function tankNet(){const m=num('mass'),disp=num('vol')+m/+$('mat').value+.1;return disp*num('water')-m-.8-s.gas*density()}
+const dry=()=>suitLift(s.d)+tankNet()-num('lead')+1;
+function draw(l){l=Math.min(l,s.gas);s.gas-=l;s.used+=l;s.o2+=l*Math.min(num('fo2'),100)/100;s.kg+=l*density()}
+function step(dt,rate=num('rate')){ // dt in seconds
+ const m=dt/60,old=s.d,max=rate*m,diff=s.target-s.d;
+ s.d+=Math.max(-max,Math.min(max,diff));s.vs=(s.d-old)/m;
+ const wet=s.d>.3,P=amb(s.d),fo=wet?num('fo2')/100:.209,fn=wet?num('fn2')/100:.79;
+ if(wet){s.t+=dt;s.max=Math.max(s.max,s.d);draw(num('sac')*P/P0*m);
+  const need=Math.max(0,-dry())/num('water')*P/P0; // BCD gas, surface litres
+  if(need>s.bcd&&!$('breathOnly').checked)draw(need-s.bcd);s.bcd=need}else s.bcd=0;
+ const pi=(P-WV)*fn;
+ s.tis=s.tis.map((t,k)=>t.map((p,i)=>p+(pi-p)*(1-2**(-m/MODELS[k].ht[i]))));
+ const po=P*fo;
+ if(po>.5){s.cns+=m/cnsLimit(po)*100;s.otu+=m*((po-.5)/.5)**(5/6)}else s.cns*=2**(-m/90);
+ const g=gfAt(P);s.peak=Math.max(s.peak,g);if(s.vs<-10)s.fast+=dt;
+ if(s.t>0){s.acc+=dt;if(!s.rec.length){s.acc=0;sample(g)}else if(s.acc>9.999){s.acc-=10;sample(g)}}}
+// risk per 10,000 dives against peak gradient factor: assumed anchor points
+const PTS=[[0,.1],[50,.5],[80,3],[100,30],[130,300],[160,1500],[200,5000]];
+function risk(g){let r=5000;for(let i=1;i<PTS.length;i++){const[a,x]=PTS[i-1],[b,y]=PTS[i];if(g<=b){r=x*(y/x)**((g-a)/(b-a));break}}return(r<10?r.toFixed(1):Math.round(r))+' in 10,000'}
+function encode(){let prev=0,out=[];for(const v of s.rec){const d=v-prev,l=out[out.length-1];prev=v;l&&l[0]==d?l[1]++:out.push([d,1])}
+ return JSON.stringify({e:s.ev,d:out.map(([d,n])=>n>1?d+'x'+n:d).join(' ')})}
+function apply(c){const v=c.split(',');KEYS.forEach((k,i)=>$(k).value=v[i]);$('breathOnly').checked=v[KEYS.length]=='1'}
+function replay(code){const o=JSON.parse(code),depth=[];let v=0;
+ for(const t of o.d.split(' ')){const[d,n=1]=t.split('x').map(Number);for(let i=0;i<n&&depth.length<20000;i++)depth.push((v+=d)/2)}
+ apply(o.e[0][1]);reset();
+ depth.forEach((d,i)=>{const e=o.e.find(x=>x[0]==i);if(e)apply(e[1]);const from=s.d,n=i?10:1;for(let t=1;t<=n;t++){s.target=from+(d-from)*t/n;step(1,1e4)}})}
+const line=(a,max,color)=>`<polyline fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" points="${a.map((y,i)=>i*600/Math.max(1,a.length-1)+','+y/max*150).join(' ')}"/>`;
+let drawn='';
+function graphs(){const key=s.rec.length+':'+s.peak;if(key==drawn)return;drawn=key;const col=j=>s.log.map(r=>r[j]),top=j=>Math.max(1,...col(j)),D=Math.max(top(0),top(1)),G=Math.max(100,top(3)),T=top(2);
+ $('g1').innerHTML=line(col(0),D,'var(--ok)')+line(col(1),D,'var(--bad)');
+ $('g2').innerHTML=line(col(3).map(x=>G-x),G,'var(--bad)')+line(col(2).map(x=>T-x),T,'var(--ink)');
+ const mins=(s.log.length/6).toFixed(1);
+ $('l1').textContent=`Depth (green) and ceiling (red), 0 to ${D.toFixed(0)} m downward, over ${mins} min`;
+ $('l2').textContent=`Gradient factor (red, top = ${G.toFixed(0)}%) and tank pressure (dark or light line, top = ${T.toFixed(0)} bar)`}
+let dives=[];try{dives=JSON.parse(localStorage.getItem('dives'))||[]}catch(e){}
+const list=()=>$('saved').innerHTML='<option value="">Saved dives</option>'+dives.map((d,i)=>`<option value="${i}">${d.name.replace(/[<&]/g,'')}</option>`).join('');
+list();
+$('saved').onchange=()=>{const d=dives[$('saved').value];if(d)$('code').value=d.code};
+$('save').onclick=()=>{if(!s.rec.length){$('msg').textContent='Nothing to save yet. Start descending first.';return}
+ const code=encode();$('code').value=code;dives.push({name:`Dive ${dives.length+1}: ${s.max.toFixed(0)} m, ${(s.t/60).toFixed(0)} min`,code});list();
+ try{localStorage.setItem('dives',JSON.stringify(dives));$('msg').textContent=`Saved in this browser (${code.length} characters).`}catch(e){$('msg').textContent='Could not store it here. Copy the code instead.'}};
+$('load').onclick=()=>{try{replay($('code').value);if(!paused)$('pause').click();$('msg').textContent='Replayed and paused.'}catch(e){reset();$('msg').textContent='That dive code could not be read.'}};
+function analyse(k=+$('model').value){const{ht,a:A,b:B}=MODELS[k],g=Math.min(1,Math.max(.3,num('gf')/100)),P=amb(s.d),pi=(P-WV)*num('fn2')/100;
+ let ndl=Infinity,ceil=0,load=[];
+ s.tis[k].forEach((p,i)=>{const M=P0+g*(P0/B[i]+A[i]-P0);load.push(p/M);
+  ceil=Math.max(ceil,((p-A[i]*g)/(g/B[i]-g+1)-P0)/bpm());
+  if(p>=M)ndl=0;else if(pi>M)ndl=Math.min(ndl,-ht[i]/Math.LN2*Math.log((pi-M)/(pi-p)))});
+ return{P,ndl,ceil,load,po:P*(s.d>.3?num('fo2')/100:.209)}}
+/* ---- interface ---- */
+const tanks=[['Aluminum 80',11.1,207,14.2,2.7],['Aluminum 63',9,207,12.2,2.7],['Steel HP100',12.9,237,15,7.85],['Steel 12 L',12,232,14.5,7.85],['Carbon 6.8 L',6.8,300,4.2,1.6]];
+$('preset').innerHTML=tanks.map((t,i)=>`<option value="${i}">${t[0]}</option>`).join('');
+function pick(){const t=tanks[$('preset').value];['vol','fill','mass','mat'].forEach((k,i)=>$(k).value=t[i+1]);reset()}
+$('preset').onchange=pick;$('vol').onchange=$('fill').onchange=()=>s.gas=num('vol')*num('fill');
+const stopTime=a=>a.ceil>0?'Deco':a.ndl>999?'>999 min':Math.floor(a.ndl)+' min';
+let paused=false;$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};$('reset').onclick=reset;
+const sea=$('sea'),pos=d=>(30+d/MAX*(sea.clientHeight-55))+'px',set=d=>s.target=Math.max(0,Math.min(MAX,d));
+const drag=e=>set((e.clientY-sea.getBoundingClientRect().top-30)/(sea.clientHeight-55)*MAX);
+sea.onpointerdown=e=>{sea.setPointerCapture(e.pointerId);sea.focus();drag(e)};sea.onpointermove=e=>{if(sea.hasPointerCapture(e.pointerId))drag(e)};
+addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON/.test(e.target.tagName))return;const k=e.shiftKey?5:1;
+ if(e.key=='ArrowUp')set(s.target-k);else if(e.key=='ArrowDown')set(s.target+k);else if(e.key==' ')$('pause').click();else return;e.preventDefault()});
+for(let d=0;d<=MAX;d+=10)sea.insertAdjacentHTML('beforeend',`<div class="tick" data-d="${d}">${d} m</div>`);
+const show=(id,rows)=>$(id).innerHTML=rows.map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join(''),f=(x,n=0)=>x.toFixed(n);
+function render(){const a=analyse(),V=num('vol')||1,bar=s.gas/V,rmv=num('sac')*a.P/P0,fo=num('fo2'),dryNet=dry(),net=dryNet+s.bcd*P0/a.P*num('water'),w=[];
+ if(s.gas<=0)w.push('Out of gas!');else if(bar<50)w.push('Low gas: under 50 bar.');
+ if(a.ceil>s.d+.1)w.push('Above the decompression ceiling: go back down.');
+ if(s.vs<-10)w.push('Ascending too fast.');
+ if(a.po>1.6)w.push('Oxygen partial pressure over 1.6 bar: seizure risk.');else if(a.po>1.4)w.push('Oxygen partial pressure over 1.4 bar.');
+ if(a.po<.16)w.push('Hypoxic mix at this depth.');if(s.cns>=80)w.push('Oxygen CNS limit is close or passed.');
+ $('warn').textContent=w.join(' ');
+ show('main',[['Depth',f(s.d,1)+' m'],['Dive time',`${Math.floor(s.t/60)}:${String(Math.floor(s.t%60)).padStart(2,'0')}`],['Tank',f(bar)+' bar'],['Gas left',f(s.gas)+' L'],['Time of gas left here',f(s.gas/rmv)+' min'],['Max depth',f(s.max,1)+' m']]);
+ show('n2',[['No-stop time',stopTime(a)],['Stop depth',a.ceil>0?Math.ceil(a.ceil/3)*3+' m':'None'],['Highest loading',f(Math.max(...a.load)*100)+'%'],['Inhaled N₂ pressure',f(Math.max(0,a.P-WV)*(s.d>.3?num('fn2')/100:.79),2)+' bar'],...MODELS.map((x,k)=>[x.name+' no-stop',stopTime(analyse(k))])]);
+ const k=+$('model').value,ht=MODELS[k].ht;if($('bars').children.length!=ht.length)$('bars').innerHTML='<i></i>'.repeat(ht.length);
+ [...$('bars').children].forEach((e,i)=>{e.style.height=Math.min(100,a.load[i]*100)+'%';e.style.background=a.load[i]>1?'var(--bad)':'var(--ok)';e.title=`${ht[i]} min half-time: ${f(s.tis[k][i],2)} bar`});
+ $('o2box').hidden=fo==21&&num('fn2')==79&&a.po<=1.4&&s.cns<1;
+ show('o2',[['O₂ partial pressure',f(a.po,2)+' bar'],['CNS clock',f(s.cns,1)+'%'],['Pulmonary dose',f(s.otu)+' OTU'],['Max depth at 1.4 bar',fo?f(Math.max(0,(140/fo-P0)/bpm()))+' m':'n/a']]);
+ show('buoy',[['Gas used',f(s.used)+' L'],['Oxygen breathed or used',f(s.o2)+' L'],['Weight lost as gas',f(s.kg,2)+' kg'],['Suit lift',f(suitLift(s.d),1)+' kg'],['Tank buoyancy',f(tankNet(),1)+' kg'],['BCD air held',f(s.bcd*P0/a.P,1)+' L'],['Net buoyancy',(Math.abs(net)<.2?'Neutral':f(Math.abs(net),1)+' kg '+(net>0?'up':'down'))]]);
+ $('diver').style.top=pos(s.d);$('tgt').style.top=pos(s.target);$('ceil').style.height=a.ceil>0?pos(a.ceil):0;$('ceil').hidden=a.ceil<=0;
+ document.querySelectorAll('.tick').forEach(e=>e.style.top=pos(+e.dataset.d));sea.setAttribute('aria-valuenow',f(s.target));
+ show('risk',[['Peak gradient factor',f(s.peak)+'%'],['DCS risk, dive as flown',s.t?risk(s.peak):'No dive yet'],['If you surfaced instantly now',s.d>.3?risk(Math.max(s.peak,gfAt(P0))):'At surface'],['Time ascending too fast',f(s.fast)+' s']]);graphs()}
+pick();let last=performance.now();
+setInterval(()=>{const now=performance.now();let dt=Math.min(1,(now-last)/1000)*num('speed');last=now;
+ if(!paused)while(dt>0){step(Math.min(1,dt));dt-=1}render()},100);
+</script></body></html>
