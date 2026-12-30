@@ -23,7 +23,7 @@ input,select,button{width:100%;font:inherit;color:var(--ink);background:var(--ca
 <div>
 <section><div id="warn" role="status"></div><div class="g" id="main"></div>
 <div class="g" style="margin-top:8px"><label>Time speed<select id="speed"><option value="1">Real time</option><option value="10" selected>10×</option><option value="60">60×</option></select></label>
-<label>Swim rate, m/min<input id="rate" type="number" value="9" min="1" max="60"></label><button id="pause">Pause</button><button id="reset">Restart dive</button></div>
+<label>Swim speed (m/min)<select id="rate"><option value="safe">Safe limit: up 9, down 30</option><option value="fast">Too fast: up 18, down 40 (warning)</option></select></label><button id="pause">Pause</button><button id="reset">Restart dive</button></div>
 <p>Drag in the water, or click it and use ↑ ↓ (Shift for 5 m). Space pauses.</p></section>
 <section><h2>Nitrogen in tissue compartments</h2><label>Model shown<select id="model"><option value="0">Bühlmann ZHL-16C</option><option value="1">Bühlmann ZHL-16B</option><option value="2">Workman 1965 (US Navy research)</option></select></label><div id="bars"></div><p>Fast (left) to slow (right). A full-height bar is at its surfacing limit; red is over it.</p><div class="g" id="n2"></div></section>
 <section id="o2box"><h2>Oxygen exposure</h2><div class="g" id="o2"></div></section>
@@ -31,7 +31,7 @@ input,select,button{width:100%;font:inherit;color:var(--ink);background:var(--ca
 <section><h2>Dive plan</h2><label>One leg per line: depth in metres, then minutes to stay there<textarea id="plan" rows="5" style="width:100%;font:inherit;color:var(--ink);background:var(--card)">30 15
 18 10
 5 3</textarea></label><svg id="g3" viewBox="0 0 600 120" preserveAspectRatio="none" width="100%" height="120"></svg><p id="pinfo" role="status"></p><div class="g"><button id="live">Play plan</button><button id="instant">Run plan instantly</button></div></section>
-<section><h2>Dive record and risk</h2><div class="g" id="risk"></div><p>Rough estimate of decompression sickness (DCS), not a validated probability. It could easily be several times higher or lower.</p><p id="l1"></p><svg id="g1" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><p id="l2"></p><svg id="g2" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><div class="g"><button id="save">Save dive</button><select id="saved" aria-label="Saved dives"></select><button id="load">Replay code below</button></div><label>Dive code (copy to keep, or paste one here)<input id="code"></label><p id="msg" role="status"></p></section>
+<section><h2>Dive record and risk</h2><div class="g" id="risk"></div><p>Rough estimate of decompression sickness (DCS), not a validated probability. It could easily be several times higher or lower. Fast ascents raise it by an assumed factor of up to 3.</p><p id="l1"></p><svg id="g1" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><p id="l2"></p><svg id="g2" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><div class="g"><button id="save">Save dive</button><select id="saved" aria-label="Saved dives"></select><button id="load">Replay code below</button></div><label>Dive code (copy to keep, or paste one here)<input id="code"></label><p id="msg" role="status"></p></section>
 <section><h2>Gear and gas</h2><div class="g">
 <label>Tank preset<select id="preset"></select></label>
 <label>Material<select id="mat"><option value="2.7">Aluminum</option><option value="7.85">Steel</option><option value="1.6">Carbon composite</option></select></label>
@@ -44,6 +44,7 @@ input,select,button{width:100%;font:inherit;color:var(--ink);background:var(--ca
 <label>Conservatism (gradient factor, %)<input id="gf" type="number" value="85" min="30" max="100"></label></div>
 <label style="margin-top:8px"><input id="breathOnly" type="checkbox" style="width:auto"> Count breathing only (ignore gas used to inflate the BCD)</label><p>Oxygen and nitrogen are set separately and need not total 100%. For a worst case, raise both. Changing the tank refills it.</p>
 <p>Educational model only. Do not use it to plan a real dive.</p></section></div></main>
+<div id="report" role="alertdialog" aria-labelledby="rtitle" hidden style="position:fixed;inset:5% 5% auto;max-width:700px;max-height:85%;overflow:auto;margin:auto;z-index:20;background:var(--card);border:4px solid var(--bad);border-radius:12px;padding:20px;font-size:17px"><h1 id="rtitle" style="margin:0;font-size:28px;color:var(--bad)"></h1><div id="rbody"></div><button id="close">Close report</button></div>
 <script>
 const $=id=>document.getElementById(id),num=id=>Math.max(0,+$(id).value||0),MAX=80,P0=1.013,WV=.0627;
 /* ---- backend: dive model and tracker ---- */
@@ -58,19 +59,34 @@ const MODELS=[{name:'ZHL-16C',ht:HT,a:A,b:B},
 {name:'ZHL-16B',ht:HT,a:[1.1696,1,.8618,.7562,.6667,.56,.4947,.45,.4187,.3798,.3497,.3223,.285,.2737,.2523,.2327],b:B},
 {name:'Workman',ht:W.map(r=>r[0]),a:W.map(r=>r[1]*.030704-r[2]*P0),b:W.map(r=>1/r[2])}];
 let s;
-function reset(){s={d:0,target:0,t:0,max:0,vs:0,tis:MODELS.map(x=>x.ht.map(()=>(P0-WV)*.79)),gas:num('vol')*num('fill'),used:0,o2:0,kg:0,bcd:0,cns:0,otu:0,rec:[],ev:[],log:[],acc:0,peak:0,fast:0,last:''}}
+function reset(){s={d:0,target:0,t:0,max:0,vs:0,tis:MODELS.map(x=>x.ht.map(()=>(P0-WV)*.79)),gas:num('vol')*num('fill'),used:0,o2:0,kg:0,bcd:0,cns:0,otu:0,rec:[],ev:[],log:[],acc:0,peak:0,fast:0,last:'',inc:{},stop:0,over:false}}
 const KEYS=['vol','fill','mass','mat','fo2','fn2','sac','suit','lead','water','gf'];
 const setup=()=>[...KEYS.map(k=>+$(k).value),+$('breathOnly').checked].join();
 const gfAt=P=>Math.max(0,...s.tis[0].map((p,i)=>(p-P)/(P/B[i]+A[i]-P)))*100;
 function sample(g){const c=setup();if(c!==s.last){s.ev.push([s.rec.length,c]);s.last=c}
- s.rec.push(Math.round(s.d*2));s.log.push([s.d,Math.max(0,analyse(0).ceil),s.gas/(num('vol')||1),g])}
+ s.rec.push(Math.round(s.d*10));s.log.push([s.d,Math.max(0,analyse(0).ceil),s.gas/(num('vol')||1),g])}
 function suitLift(d){return num('suit')*P0/amb(d)}
 function density(){const o=num('fo2'),n=num('fn2');return o+n?(o*1.354+n*1.185)/(o+n)/1000:.0012}
 function tankNet(){const m=num('mass'),disp=num('vol')+m/+$('mat').value+.1;return disp*num('water')-m-.8-s.gas*density()}
 const dry=()=>suitLift(s.d)+tankNet()-num('lead')+1;
 function draw(l){l=Math.min(l,s.gas);s.gas-=l;s.used+=l;s.o2+=l*Math.min(num('fo2'),100)/100;s.kg+=l*density()}
-function step(dt,rate=num('rate')){ // dt in seconds
- const m=dt/60,old=s.d,max=rate*m,diff=s.target-s.d;
+const up=()=>$('rate').value=='fast'?18:9,down=()=>$('rate').value=='fast'?40:30;
+function hazards(wet,P,po,dt){const mark=(name,on)=>{if(!on)return;const h=s.inc[name]||(s.inc[name]={at:s.t,sec:0});h.sec+=dt};
+ mark('Out of gas: asphyxiation or drowning',wet&&s.gas<=0);
+ mark('Gas below the 50 bar reserve',wet&&s.gas>0&&s.gas/(num('vol')||1)<50);
+ mark('Too little oxygen (below 0.16 bar): blackout',wet&&po<.16);
+ mark('Oxygen above 1.4 bar: raised toxicity risk',wet&&po>1.4&&po<=1.6);
+ mark('Oxygen above 1.6 bar: convulsion and drowning risk',wet&&po>1.6);
+ mark('Oxygen CNS clock at 80% or more',s.cns>=80);
+ mark('Lung oxygen dose above 300 OTU',s.otu>300);
+ mark('Dense gas (over 6.2 g/L): carbon dioxide build-up',wet&&density()*1000*P/P0>6.2);
+ mark('Air-equivalent nitrogen depth over 30 m: narcosis, poor judgment',wet&&(P-WV)*num('fn2')/100>(amb(30)-WV)*.79);
+ mark('Ascent too fast: DCI, including lung overexpansion',s.vs<-10.5);
+ mark('Descent too fast: ear and sinus injury',s.vs>33);
+ mark('Above the decompression ceiling: DCS',analyse(0).ceil>s.d+.1);
+ if(s.d>10)s.stop=0;else if(s.d>=3&&s.d<=6)s.stop+=dt}
+function step(dt,rate){ // dt in seconds
+ const m=dt/60,old=s.d,diff=s.target-s.d,max=(rate||(diff<0?up():down()))*m;
  s.d+=Math.max(-max,Math.min(max,diff));s.vs=(s.d-old)/m;
  const wet=s.d>.3,P=amb(s.d),fo=wet?num('fo2')/100:.209,fn=wet?num('fn2')/100:.79;
  if(wet){s.t+=dt;s.max=Math.max(s.max,s.d);draw(num('sac')*P/P0*m);
@@ -81,15 +97,16 @@ function step(dt,rate=num('rate')){ // dt in seconds
  const po=P*fo;
  if(po>.5){s.cns+=m/cnsLimit(po)*100;s.otu+=m*((po-.5)/.5)**(5/6)}else s.cns*=2**(-m/90);
  const g=gfAt(P);s.peak=Math.max(s.peak,g);if(s.vs<-10)s.fast+=dt;
+ if(s.t>0)hazards(wet,P,po,dt);
  if(s.t>0){s.acc+=dt;if(!s.rec.length){s.acc=0;sample(g)}else if(s.acc>9.999){s.acc-=10;sample(g)}}}
 // risk per 10,000 dives against peak gradient factor: assumed anchor points
 const PTS=[[0,.1],[50,.5],[80,3],[100,30],[130,300],[160,1500],[200,5000]];
-function risk(g){let r=5000;for(let i=1;i<PTS.length;i++){const[a,x]=PTS[i-1],[b,y]=PTS[i];if(g<=b){r=x*(y/x)**((g-a)/(b-a));break}}return(r<10?r.toFixed(1):Math.round(r))+' in 10,000'}
+function risk(g){let r=5000;for(let i=1;i<PTS.length;i++){const[a,x]=PTS[i-1],[b,y]=PTS[i];if(g<=b){r=x*(y/x)**((g-a)/(b-a));break}}r=Math.min(1e4,r*(1+Math.min(2,s.fast/60)));return(r<10?r.toFixed(1):Math.round(r))+' in 10,000'}
 function encode(){let prev=0,out=[];for(const v of s.rec){const d=v-prev,l=out[out.length-1];prev=v;l&&l[0]==d?l[1]++:out.push([d,1])}
- return JSON.stringify({e:s.ev,d:out.map(([d,n])=>n>1?d+'x'+n:d).join(' ')})}
+ return JSON.stringify({u:10,e:s.ev,d:out.map(([d,n])=>n>1?d+'x'+n:d).join(' ')})}
 function apply(c){const v=c.split(',');KEYS.forEach((k,i)=>$(k).value=v[i]);$('breathOnly').checked=v[KEYS.length]=='1'}
 function replay(code){const o=JSON.parse(code),depth=[];let v=0;
- for(const t of o.d.split(' ')){const[d,n=1]=t.split('x').map(Number);for(let i=0;i<n&&depth.length<20000;i++)depth.push((v+=d)/2)}
+ for(const t of o.d.split(' ')){const[d,n=1]=t.split('x').map(Number);for(let i=0;i<n&&depth.length<20000;i++)depth.push((v+=d)/(o.u||2))}
  apply(o.e[0][1]);reset();
  depth.forEach((d,i)=>{const e=o.e.find(x=>x[0]==i);if(e)apply(e[1]);const from=s.d,n=i?10:1;for(let t=1;t<=n;t++){s.target=from+(d-from)*t/n;step(1,1e4)}})}
 const line=(a,max,color)=>`<polyline fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" points="${a.map((y,i)=>i*600/Math.max(1,a.length-1)+','+y/max*150).join(' ')}"/>`;
@@ -129,7 +146,7 @@ addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON|TEXTAREA/.test(e.target.t
 for(let d=0;d<=MAX;d+=10)sea.insertAdjacentHTML('beforeend',`<div class="tick" data-d="${d}">${d} m</div>`);
 const show=(id,rows)=>$(id).innerHTML=rows.map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join(''),f=(x,n=0)=>x.toFixed(n);
 function render(){const a=analyse(),V=num('vol')||1,bar=s.gas/V,rmv=num('sac')*a.P/P0,fo=num('fo2'),dryNet=dry(),net=dryNet+s.bcd*P0/a.P*num('water'),w=[];
- if(s.gas<=0)w.push('Out of gas!');else if(bar<50)w.push('Low gas: under 50 bar.');
+ if($('rate').value=='fast')w.push('Fast swim speed: above safe rates.');if(s.gas<=0)w.push('Out of gas!');else if(bar<50)w.push('Low gas: under 50 bar.');
  if(a.ceil>s.d+.1)w.push('Above the decompression ceiling: go back down.');
  if(s.vs<-10)w.push('Ascending too fast.');
  if(a.po>1.6)w.push('Oxygen partial pressure over 1.6 bar: seizure risk.');else if(a.po>1.4)w.push('Oxygen partial pressure over 1.4 bar.');
@@ -144,12 +161,21 @@ function render(){const a=analyse(),V=num('vol')||1,bar=s.gas/V,rmv=num('sac')*a
  show('buoy',[['Gas used',f(s.used)+' L'],['Oxygen breathed or used',f(s.o2)+' L'],['Weight lost as gas',f(s.kg,2)+' kg'],['Suit lift',f(suitLift(s.d),1)+' kg'],['Tank buoyancy',f(tankNet(),1)+' kg'],['BCD air held',f(s.bcd*P0/a.P,1)+' L'],['Net buoyancy',(Math.abs(net)<.2?'Neutral':f(Math.abs(net),1)+' kg '+(net>0?'up':'down'))]]);
  $('diver').style.top=pos(s.d);$('tgt').style.top=pos(s.target);$('ceil').style.height=a.ceil>0?pos(a.ceil):0;$('ceil').hidden=a.ceil<=0;
  document.querySelectorAll('.tick').forEach(e=>e.style.top=pos(+e.dataset.d));sea.setAttribute('aria-valuenow',f(s.target));
- show('risk',[['Peak gradient factor',f(s.peak)+'%'],['DCS risk, dive as flown',s.t?risk(s.peak):'No dive yet'],['If you surfaced instantly now',s.d>.3?risk(Math.max(s.peak,gfAt(P0))):'At surface'],['Time ascending too fast',f(s.fast)+' s']]);graphs()}
+ show('risk',[['Peak gradient factor',f(s.peak)+'%'],['DCS risk, dive as flown',s.t?risk(s.peak):'No dive yet'],['If you surfaced instantly now',s.d>.3?risk(Math.max(s.peak,gfAt(P0))):'At surface'],['Time ascending too fast',f(s.fast)+' s']]);graphs();ending()}
+function ending(){if(!(s.t>30&&s.d<=.3&&s.target<=.3)){if(s.d>1||!s.t){s.over=false;$('report').hidden=true}return}
+ if(s.over)return;s.over=true;
+ const items=Object.entries(s.inc).map(([name,h])=>`<li><b>${name}</b>: ${f(h.sec)} s, first at minute ${f(h.at/60,1)}</li>`);
+ if(s.max>10&&s.stop<180)items.push(`<li><b>Safety stop missed or short</b>: ${f(s.stop)} of 180 s at 3 to 6 m</li>`);
+ $('rtitle').textContent=items.length?`Dive over: ${items.length} hazard${items.length>1?'s':''} recorded`:'Dive over: no hazards recorded';
+ $('rbody').innerHTML=`<ul>${items.join('')}</ul><p>Rough DCS estimate: <b>${risk(s.peak)}</b>. Max depth ${f(s.max,1)} m, dive time ${f(s.t/60)} min, ${f(s.gas/(num('vol')||1))} bar left.</p><p>No recorded hazard does not mean the dive was safe.</p>`;
+ $('report').hidden=false}
+$('close').onclick=()=>$('report').hidden=true;
+$('rate').onchange=()=>{preview();$('msg').textContent=$('rate').value=='fast'?'Warning: fast speed exceeds safe ascent and descent rates.':''};
 // planner: each leg is [end time in s, depth]; travel uses the swim rate, and the plan ends at the surface
-function legs(){const rate=num('rate')||9,out=[],pts=[[0,0]];let t=0,prev=0;
+function legs(){const out=[],pts=[[0,0]];let t=0,prev=0;
  const rows=$('plan').value.split('\n').map(x=>x.trim()).filter(Boolean);if(!rows.length)throw'Add at least one leg.';
  [...rows,'0 0'].forEach((row,i)=>{const[d,min]=row.split(/[\s,]+/).map(Number);if(!(d>=0&&d<=MAX&&min>=0))throw`Line ${i+1}: use a depth from 0 to ${MAX} and minutes, like 18 10.`;
-  const travel=Math.abs(d-prev)/rate*60;pts.push([t+travel,d],[t+travel+min*60,d]);t+=travel+min*60;out.push([t,d]);prev=d});return{out,pts,t}}
+  const travel=Math.abs(d-prev)/(d<prev?up():down())*60;pts.push([t+travel,d],[t+travel+min*60,d]);t+=travel+min*60;out.push([t,d]);prev=d});return{out,pts,t}}
 function preview(){try{const p=legs(),D=Math.max(1,...p.pts.map(x=>x[1]));
   $('g3').innerHTML=`<polyline fill="none" stroke="var(--ok)" stroke-width="2" vector-effect="non-scaling-stroke" points="${p.pts.map(x=>x[0]/(p.t||1)*600+','+x[1]/D*118).join(' ')}"/>`;
   $('pinfo').textContent=`Planned run time ${(p.t/60).toFixed(0)} min, deepest ${D} m.`}catch(e){$('g3').innerHTML='';$('pinfo').textContent=e}}
