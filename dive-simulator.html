@@ -32,6 +32,7 @@ input,select,button{width:100%;font:inherit;color:var(--ink);background:var(--ca
 18 10
 5 3</textarea></label><svg id="g3" viewBox="0 0 600 120" preserveAspectRatio="none" width="100%" height="120"></svg><p id="pinfo" role="status"></p><div class="g"><button id="live">Play plan</button><button id="instant">Run plan instantly</button></div></section>
 <section><h2>Dive record and risk</h2><div class="g" id="risk"></div><p>Rough estimate of decompression sickness (DCS), not a validated probability. It could easily be several times higher or lower. Fast ascents raise it by an assumed factor of up to 3.</p><p id="l1"></p><svg id="g1" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><p id="l2"></p><svg id="g2" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><div class="g"><button id="save">Save dive</button><select id="saved" aria-label="Saved dives"></select><button id="load">Replay code below</button></div><label>Dive code (copy to keep, or paste one here)<input id="code"></label><p id="msg" role="status"></p></section>
+<section><h2>Diver and conditions</h2><div class="g"><label>Age<input id="age" type="number" value="30" min="10"></label><label>Sex<select id="sex"><option value="0">Male</option><option value="1">Female</option></select></label><label>Height, cm<input id="height" type="number" value="175"></label><label>Weight, kg<input id="weight" type="number" value="75"></label><label>Fitness<select id="fitness"><option value="0">Good</option><option value="1" selected>Average</option><option value="2">Poor</option></select></label><label>Heart shunt (PFO)<select id="pfo"><option value="0">None or unknown</option><option value="1">Known PFO</option></select></label><label>Water temperature, °C<input id="temp" type="number" value="22"></label><label>Current<select id="current"><option value="0">Light or none</option><option value="1">Strong</option></select></label><label>Work during dive<select id="work"><option value="0">Light</option><option value="1">Hard</option></select></label><label>Heavy exercise in last 24 h<select id="exer"><option value="0">No</option><option value="1">Yes</option></select></label><label>Dehydrated<select id="dehyd"><option value="0">No</option><option value="1">Yes</option></select></label></div><p>Multipliers on the DCS estimate and on gas use. Their sizes are judgment calls, informed by published studies where noted in the README.</p><div class="g" id="fac"></div></section>
 <section><h2>Gear and gas</h2><div class="g">
 <label>Tank preset<select id="preset"></select></label>
 <label>Material<select id="mat"><option value="2.7">Aluminum</option><option value="7.85">Steel</option><option value="1.6">Carbon composite</option></select></label>
@@ -61,7 +62,11 @@ const MODELS=[{name:'ZHL-16C',ht:HT,a:A,b:B},
 let s;
 function reset(){s={d:0,target:0,t:0,max:0,vs:0,tis:MODELS.map(x=>x.ht.map(()=>(P0-WV)*.79)),gas:num('vol')*num('fill'),used:0,o2:0,kg:0,bcd:0,cns:0,otu:0,rec:[],ev:[],log:[],acc:0,peak:0,fast:0,last:'',inc:{},stop:0,over:false}}
 const KEYS=['vol','fill','mass','mat','fo2','fn2','sac','suit','lead','water','gf'];
-const setup=()=>[...KEYS.map(k=>+$(k).value),+$('breathOnly').checked].join();
+const PKEYS=['age','sex','height','weight','fitness','pfo','temp','current','work','exer','dehyd'];
+function factors(){const v=k=>+$(k).value||0,age=v('age'),t=v('temp'),bmi=v('weight')/((v('height')/100)**2||1),fit=v('fitness');
+ return[['Age',1+Math.min(.6,Math.max(0,age-40)*.02),1],[`BMI ${bmi.toFixed(1)}`,1+Math.min(.5,Math.max(0,bmi-25)*.04),1],['Sex',v('sex')?1.3:1,1],['Fitness',[.85,1,1.3][fit],[.9,1,1.15][fit]],['PFO',v('pfo')?4:1,1],['Cold',t<5?1.6:t<15?1.3:1,t<10?1.2:1],['Current',v('current')?1.5:1,v('current')?1.3:1],['Hard work',v('work')?1.5:1,v('work')?1.5:1],['Prior exercise',v('exer')?1.3:1,1],['Dehydration',v('dehyd')?1.3:1,1]]}
+const pm=()=>Math.min(10,factors().reduce((a,x)=>a*x[1],1)),gm=()=>factors().reduce((a,x)=>a*x[2],1);
+const setup=()=>[...KEYS.map(k=>+$(k).value),+$('breathOnly').checked,...PKEYS.map(k=>+$(k).value)].join();
 const gfAt=P=>Math.max(0,...s.tis[0].map((p,i)=>(p-P)/(P/B[i]+A[i]-P)))*100;
 function sample(g){const c=setup();if(c!==s.last){s.ev.push([s.rec.length,c]);s.last=c}
  s.rec.push(Math.round(s.d*10));s.log.push([s.d,Math.max(0,analyse(0).ceil),s.gas/(num('vol')||1),g])}
@@ -89,7 +94,7 @@ function step(dt,rate){ // dt in seconds
  const m=dt/60,old=s.d,diff=s.target-s.d,max=(rate||(diff<0?up():down()))*m;
  s.d+=Math.max(-max,Math.min(max,diff));s.vs=(s.d-old)/m;
  const wet=s.d>.3,P=amb(s.d),fo=wet?num('fo2')/100:.209,fn=wet?num('fn2')/100:.79;
- if(wet){s.t+=dt;s.max=Math.max(s.max,s.d);draw(num('sac')*P/P0*m);
+ if(wet){s.t+=dt;s.max=Math.max(s.max,s.d);draw(num('sac')*P/P0*m*gm());
   const need=Math.max(0,-dry())/num('water')*P/P0; // BCD gas, surface litres
   if(need>s.bcd&&!$('breathOnly').checked)draw(need-s.bcd);s.bcd=need}else s.bcd=0;
  const pi=(P-WV)*fn;
@@ -101,10 +106,10 @@ function step(dt,rate){ // dt in seconds
  if(s.t>0){s.acc+=dt;if(!s.rec.length){s.acc=0;sample(g)}else if(s.acc>9.999){s.acc-=10;sample(g)}}}
 // risk per 10,000 dives against peak gradient factor: assumed anchor points
 const PTS=[[0,.1],[50,.5],[80,3],[100,30],[130,300],[160,1500],[200,5000]];
-function risk(g){let r=5000;for(let i=1;i<PTS.length;i++){const[a,x]=PTS[i-1],[b,y]=PTS[i];if(g<=b){r=x*(y/x)**((g-a)/(b-a));break}}r=Math.min(1e4,r*(1+Math.min(2,s.fast/60)));return(r<10?r.toFixed(1):Math.round(r))+' in 10,000'}
+function risk(g){let r=5000;for(let i=1;i<PTS.length;i++){const[a,x]=PTS[i-1],[b,y]=PTS[i];if(g<=b){r=x*(y/x)**((g-a)/(b-a));break}}r=Math.min(1e4,r*(1+Math.min(2,s.fast/60))*pm());return(r<10?r.toFixed(1):Math.round(r))+' in 10,000'}
 function encode(){let prev=0,out=[];for(const v of s.rec){const d=v-prev,l=out[out.length-1];prev=v;l&&l[0]==d?l[1]++:out.push([d,1])}
  return JSON.stringify({u:10,e:s.ev,d:out.map(([d,n])=>n>1?d+'x'+n:d).join(' ')})}
-function apply(c){const v=c.split(',');KEYS.forEach((k,i)=>$(k).value=v[i]);$('breathOnly').checked=v[KEYS.length]=='1'}
+function apply(c){const v=c.split(',');KEYS.forEach((k,i)=>$(k).value=v[i]);$('breathOnly').checked=v[KEYS.length]=='1';PKEYS.forEach((k,i)=>{const x=v[KEYS.length+1+i];if(x!==undefined)$(k).value=x})}
 function replay(code){const o=JSON.parse(code),depth=[];let v=0;
  for(const t of o.d.split(' ')){const[d,n=1]=t.split('x').map(Number);for(let i=0;i<n&&depth.length<20000;i++)depth.push((v+=d)/(o.u||2))}
  apply(o.e[0][1]);reset();
@@ -145,7 +150,7 @@ addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON|TEXTAREA/.test(e.target.t
  if(e.key=='ArrowUp')set(s.target-k);else if(e.key=='ArrowDown')set(s.target+k);else if(e.key==' ')$('pause').click();else return;e.preventDefault()});
 for(let d=0;d<=MAX;d+=10)sea.insertAdjacentHTML('beforeend',`<div class="tick" data-d="${d}">${d} m</div>`);
 const show=(id,rows)=>$(id).innerHTML=rows.map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join(''),f=(x,n=0)=>x.toFixed(n);
-function render(){const a=analyse(),V=num('vol')||1,bar=s.gas/V,rmv=num('sac')*a.P/P0,fo=num('fo2'),dryNet=dry(),net=dryNet+s.bcd*P0/a.P*num('water'),w=[];
+function render(){const a=analyse(),V=num('vol')||1,bar=s.gas/V,rmv=num('sac')*a.P/P0*gm(),fo=num('fo2'),dryNet=dry(),net=dryNet+s.bcd*P0/a.P*num('water'),w=[];
  if($('rate').value=='fast')w.push('Fast swim speed: above safe rates.');if(s.gas<=0)w.push('Out of gas!');else if(bar<50)w.push('Low gas: under 50 bar.');
  if(a.ceil>s.d+.1)w.push('Above the decompression ceiling: go back down.');
  if(s.vs<-10)w.push('Ascending too fast.');
@@ -161,13 +166,13 @@ function render(){const a=analyse(),V=num('vol')||1,bar=s.gas/V,rmv=num('sac')*a
  show('buoy',[['Gas used',f(s.used)+' L'],['Oxygen breathed or used',f(s.o2)+' L'],['Weight lost as gas',f(s.kg,2)+' kg'],['Suit lift',f(suitLift(s.d),1)+' kg'],['Tank buoyancy',f(tankNet(),1)+' kg'],['BCD air held',f(s.bcd*P0/a.P,1)+' L'],['Net buoyancy',(Math.abs(net)<.2?'Neutral':f(Math.abs(net),1)+' kg '+(net>0?'up':'down'))]]);
  $('diver').style.top=pos(s.d);$('tgt').style.top=pos(s.target);$('ceil').style.height=a.ceil>0?pos(a.ceil):0;$('ceil').hidden=a.ceil<=0;
  document.querySelectorAll('.tick').forEach(e=>e.style.top=pos(+e.dataset.d));sea.setAttribute('aria-valuenow',f(s.target));
- show('risk',[['Peak gradient factor',f(s.peak)+'%'],['DCS risk, dive as flown',s.t?risk(s.peak):'No dive yet'],['If you surfaced instantly now',s.d>.3?risk(Math.max(s.peak,gfAt(P0))):'At surface'],['Time ascending too fast',f(s.fast)+' s']]);graphs();ending()}
+ show('risk',[['Peak gradient factor',f(s.peak)+'%'],['DCS risk, dive as flown',s.t?risk(s.peak):'No dive yet'],['If you surfaced instantly now',s.d>.3?risk(Math.max(s.peak,gfAt(P0))):'At surface'],['Time ascending too fast',f(s.fast)+' s']]);show('fac',[...factors().filter(x=>x[1]!=1||x[2]!=1).map(x=>[x[0],`risk ×${f(x[1],2)}${x[2]!=1?', gas ×'+f(x[2],2):''}`]),['Combined',`risk ×${f(pm(),1)}, gas ×${f(gm(),1)}`]]);graphs();ending()}
 function ending(){if(!(s.t>30&&s.d<=.3&&s.target<=.3)){if(s.d>1||!s.t){s.over=false;$('report').hidden=true}return}
  if(s.over)return;s.over=true;
  const items=Object.entries(s.inc).map(([name,h])=>`<li><b>${name}</b>: ${f(h.sec)} s, first at minute ${f(h.at/60,1)}</li>`);
  if(s.max>10&&s.stop<180)items.push(`<li><b>Safety stop missed or short</b>: ${f(s.stop)} of 180 s at 3 to 6 m</li>`);
  $('rtitle').textContent=items.length?`Dive over: ${items.length} hazard${items.length>1?'s':''} recorded`:'Dive over: no hazards recorded';
- $('rbody').innerHTML=`<ul>${items.join('')}</ul><p>Rough DCS estimate: <b>${risk(s.peak)}</b>. Max depth ${f(s.max,1)} m, dive time ${f(s.t/60)} min, ${f(s.gas/(num('vol')||1))} bar left.</p><p>No recorded hazard does not mean the dive was safe.</p>`;
+ $('rbody').innerHTML=`<ul>${items.join('')}</ul><p>Rough DCS estimate: <b>${risk(s.peak)}</b> (diver and conditions ×${f(pm(),1)}). Max depth ${f(s.max,1)} m, dive time ${f(s.t/60)} min, ${f(s.gas/(num('vol')||1))} bar left.</p><p>No recorded hazard does not mean the dive was safe.</p>`;
  $('report').hidden=false}
 $('close').onclick=()=>$('report').hidden=true;
 $('rate').onchange=()=>{preview();$('msg').textContent=$('rate').value=='fast'?'Warning: fast speed exceeds safe ascent and descent rates.':''};
