@@ -28,6 +28,9 @@ input,select,button{width:100%;font:inherit;color:var(--ink);background:var(--ca
 <section><h2>Nitrogen in tissue compartments</h2><label>Model shown<select id="model"><option value="0">Bühlmann ZHL-16C</option><option value="1">Bühlmann ZHL-16B</option><option value="2">Workman 1965 (US Navy research)</option></select></label><div id="bars"></div><p>Fast (left) to slow (right). A full-height bar is at its surfacing limit; red is over it.</p><div class="g" id="n2"></div></section>
 <section id="o2box"><h2>Oxygen exposure</h2><div class="g" id="o2"></div></section>
 <section><h2>Gas used and buoyancy</h2><div class="g" id="buoy"></div></section>
+<section><h2>Dive plan</h2><label>One leg per line: depth in metres, then minutes to stay there<textarea id="plan" rows="5" style="width:100%;font:inherit;color:var(--ink);background:var(--card)">30 15
+18 10
+5 3</textarea></label><svg id="g3" viewBox="0 0 600 120" preserveAspectRatio="none" width="100%" height="120"></svg><p id="pinfo" role="status"></p><div class="g"><button id="live">Play plan</button><button id="instant">Run plan instantly</button></div></section>
 <section><h2>Dive record and risk</h2><div class="g" id="risk"></div><p>Rough estimate of decompression sickness (DCS), not a validated probability. It could easily be several times higher or lower.</p><p id="l1"></p><svg id="g1" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><p id="l2"></p><svg id="g2" viewBox="0 0 600 150" preserveAspectRatio="none" width="100%" height="150"></svg><div class="g"><button id="save">Save dive</button><select id="saved" aria-label="Saved dives"></select><button id="load">Replay code below</button></div><label>Dive code (copy to keep, or paste one here)<input id="code"></label><p id="msg" role="status"></p></section>
 <section><h2>Gear and gas</h2><div class="g">
 <label>Tank preset<select id="preset"></select></label>
@@ -118,10 +121,10 @@ function pick(){const t=tanks[$('preset').value];['vol','fill','mass','mat'].for
 $('preset').onchange=pick;$('vol').onchange=$('fill').onchange=()=>s.gas=num('vol')*num('fill');
 const stopTime=a=>a.ceil>0?'Deco':a.ndl>999?'>999 min':Math.floor(a.ndl)+' min';
 let paused=false;$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};$('reset').onclick=reset;
-const sea=$('sea'),pos=d=>(30+d/MAX*(sea.clientHeight-55))+'px',set=d=>s.target=Math.max(0,Math.min(MAX,d));
+const sea=$('sea'),pos=d=>(30+d/MAX*(sea.clientHeight-55))+'px',set=d=>{s.plan=null;s.target=Math.max(0,Math.min(MAX,d))};
 const drag=e=>set((e.clientY-sea.getBoundingClientRect().top-30)/(sea.clientHeight-55)*MAX);
 sea.onpointerdown=e=>{sea.setPointerCapture(e.pointerId);sea.focus();drag(e)};sea.onpointermove=e=>{if(sea.hasPointerCapture(e.pointerId))drag(e)};
-addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON/.test(e.target.tagName))return;const k=e.shiftKey?5:1;
+addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON|TEXTAREA/.test(e.target.tagName))return;const k=e.shiftKey?5:1;
  if(e.key=='ArrowUp')set(s.target-k);else if(e.key=='ArrowDown')set(s.target+k);else if(e.key==' ')$('pause').click();else return;e.preventDefault()});
 for(let d=0;d<=MAX;d+=10)sea.insertAdjacentHTML('beforeend',`<div class="tick" data-d="${d}">${d} m</div>`);
 const show=(id,rows)=>$(id).innerHTML=rows.map(r=>`<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join(''),f=(x,n=0)=>x.toFixed(n);
@@ -142,7 +145,22 @@ function render(){const a=analyse(),V=num('vol')||1,bar=s.gas/V,rmv=num('sac')*a
  $('diver').style.top=pos(s.d);$('tgt').style.top=pos(s.target);$('ceil').style.height=a.ceil>0?pos(a.ceil):0;$('ceil').hidden=a.ceil<=0;
  document.querySelectorAll('.tick').forEach(e=>e.style.top=pos(+e.dataset.d));sea.setAttribute('aria-valuenow',f(s.target));
  show('risk',[['Peak gradient factor',f(s.peak)+'%'],['DCS risk, dive as flown',s.t?risk(s.peak):'No dive yet'],['If you surfaced instantly now',s.d>.3?risk(Math.max(s.peak,gfAt(P0))):'At surface'],['Time ascending too fast',f(s.fast)+' s']]);graphs()}
+// planner: each leg is [end time in s, depth]; travel uses the swim rate, and the plan ends at the surface
+function legs(){const rate=num('rate')||9,out=[],pts=[[0,0]];let t=0,prev=0;
+ const rows=$('plan').value.split('\n').map(x=>x.trim()).filter(Boolean);if(!rows.length)throw'Add at least one leg.';
+ [...rows,'0 0'].forEach((row,i)=>{const[d,min]=row.split(/[\s,]+/).map(Number);if(!(d>=0&&d<=MAX&&min>=0))throw`Line ${i+1}: use a depth from 0 to ${MAX} and minutes, like 18 10.`;
+  const travel=Math.abs(d-prev)/rate*60;pts.push([t+travel,d],[t+travel+min*60,d]);t+=travel+min*60;out.push([t,d]);prev=d});return{out,pts,t}}
+function preview(){try{const p=legs(),D=Math.max(1,...p.pts.map(x=>x[1]));
+  $('g3').innerHTML=`<polyline fill="none" stroke="var(--ok)" stroke-width="2" vector-effect="non-scaling-stroke" points="${p.pts.map(x=>x[0]/(p.t||1)*600+','+x[1]/D*118).join(' ')}"/>`;
+  $('pinfo').textContent=`Planned run time ${(p.t/60).toFixed(0)} min, deepest ${D} m.`}catch(e){$('g3').innerHTML='';$('pinfo').textContent=e}}
+$('plan').oninput=$('rate').oninput=preview;preview();
+function follow(dt){const p=s.plan;s.pt+=dt;const leg=p.out.find(x=>s.pt<=x[0]);s.target=leg?leg[1]:0;step(dt);if(!leg&&s.d<=0){s.plan=null;report();return false}return true}
+function report(){const low=Math.min(...s.log.map(r=>r[2])),breach=Math.max(0,...s.log.map(r=>r[1]-r[0]));
+ $('pinfo').textContent=`Plan finished. Lowest tank ${low.toFixed(0)} bar${s.gas<=0?' (ran out of gas)':low<50?' (under the 50 bar reserve)':''}. `+(breach>.1?`Went up to ${breach.toFixed(1)} m above the decompression ceiling. `:'No ceiling breach recorded. ')+`Rough DCS estimate ${risk(s.peak)}.`}
+function start(){let p;try{p=legs()}catch(e){$('pinfo').textContent=e;return false}reset();s.plan=p;s.pt=0;return true}
+$('live').onclick=()=>{if(start()&&paused)$('pause').click()};
+$('instant').onclick=()=>{if(!start())return;for(let i=0;s.plan&&i<2e5;i++)follow(1);if(!paused)$('pause').click()};
 pick();let last=performance.now();
 setInterval(()=>{const now=performance.now();let dt=Math.min(1,(now-last)/1000)*num('speed');last=now;
- if(!paused)while(dt>0){step(Math.min(1,dt));dt-=1}render()},100);
+ if(!paused)while(dt>0){const h=Math.min(1,dt);dt-=1;if(!s.plan)step(h);else if(!follow(h)){$('pause').click();break}}render()},100);
 </script></body></html>
